@@ -1,0 +1,41 @@
+# Large model checkpoint files
+*.ckpt
+*.pt
+*.pth
+
+# Output directories
+outputs/
+cache/
+runs/
+tiles/
+
+# Data files
+data/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Temporary files
+*.tmp
+*.log
+.gitattributes

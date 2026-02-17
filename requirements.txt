@@ -1,0 +1,24 @@
+# Core
+numpy
+pandas
+tqdm
+omegaconf
+requests
+matplotlib
+
+# Torch (install CUDA build separately if needed)
+torch
+torchvision
+
+# OpenSR
+opensr-model
+opensr-test==1.3.3
+huggingface-hub<1.0
+
+# SEN2NAIPv2 access (TACO)
+tacoreader==0.4.5
+rasterio
+
+# Optional web viewer
+fastapi
+uvicorn

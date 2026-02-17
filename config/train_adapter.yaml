@@ -1,0 +1,44 @@
+data:
+  taco_id: "C:\\P2M\\sen2naipv2-crosssensor.taco"
+  hr_crop: 512
+  scale: 4
+  max_items: null
+  normalize_lr: 3000.0
+  normalize_hr: 255.0
+  seed: 123
+  deterministic: true
+  random_flip: true
+  random_rotate: true
+  val_ratio: 0.1
+  num_workers: 0
+  pin_memory: false
+
+cache:
+  sr_cache: "C:\\P2M\\opensr_cache\\sen2naipv2_crosssensor_srbase_steps10"
+
+model:
+  in_ch: 8
+  mid: 96
+  out_ch: 4
+
+train:
+  out_dir: runs/adapter_crosssensor
+  epochs: 30
+  batch_size: 8
+  lr: 1.0e-4
+  weight_decay: 0.0
+  grad_clip: 1.0
+  amp: true
+  log_every: 50
+  seed: 123
+  deterministic: false
+  device: cuda
+  resume: null
+  loss:
+    l1: 1.0
+    sam: 0.1
+    ergas: 0.1
+  early_stop:
+    enable: true
+    patience: 3
+    min_delta: 0.0

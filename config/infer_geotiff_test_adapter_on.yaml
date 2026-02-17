@@ -1,0 +1,33 @@
+input:
+  path: data/la_crop_test.tif
+
+output:
+  path: outputs/la_crop_sr_on.tif
+  dtype: uint16
+  scale: 10000.0
+  write_cog: false
+  ndvi: false
+  ndvi_scale: 10000.0
+  tmp_dir: cache/tiling_test_on
+
+data:
+  band_order: [0, 1, 2, 3]
+  normalize_lr: 10000.0
+  scale: 4
+
+tile:
+  lr_size: 128
+  lr_overlap: 32
+
+model:
+  opensr_cfg_url: https://raw.githubusercontent.com/ESAOpenSR/opensr-model/refs/heads/main/opensr_model/configs/config_10m.yaml
+  sampling_steps: 10
+  ckpt_version: null
+  device: cuda
+
+adapter:
+  enable: true
+  path: runs/adapter_crosssensor/adapter_best.pt
+  in_ch: 8
+  mid: 96
+  out_ch: 4

@@ -1,0 +1,35 @@
+input:
+  path: data/la_s2_l2a_rgbnir.tif
+
+
+
+output:
+  path: outputs/la_sr_x4.tif
+  dtype: uint16
+  scale: 10000.0
+  write_cog: false
+  ndvi: true
+  ndvi_scale: 10000.0
+  tmp_dir: cache/tiling
+
+data:
+  band_order: [0, 1, 2, 3]
+  normalize_lr: 10000.0   # ajuste selon le step 3
+  scale: 4
+
+tile:
+  lr_size: 128
+  lr_overlap: 32
+
+model:
+  opensr_cfg_url: https://raw.githubusercontent.com/ESAOpenSR/opensr-model/refs/heads/main/opensr_model/configs/config_10m.yaml
+  sampling_steps: 20
+  ckpt_version: null
+  device: cuda
+
+adapter:
+  enable: false
+  path: runs/adapter_crosssensor/adapter_best.pt
+  in_ch: 8
+  mid: 96
+  out_ch: 4
