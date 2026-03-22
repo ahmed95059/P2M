@@ -1,0 +1,48 @@
+eval:
+  out_dir: runs/eval_opensr_test_v2
+  limit: null
+  seed: 123
+  scale: null
+
+normalize:
+  mode: fixed
+  lr: 10000.0
+  hr: 10000.0
+
+model:
+  opensr_cfg_url: https://raw.githubusercontent.com/ESAOpenSR/opensr-model/refs/heads/main/opensr_model/configs/config_10m.yaml
+  sampling_steps: 20
+  ckpt_version: null
+  finetune_path: null
+  lora_path: runs/diffusion_lora_worldstrat/lora_best.pt
+  lora_rank: 16
+  lora_alpha: 1.0
+  use_ema: true
+  device: cuda
+
+adapter:
+  enable: true
+  type: adapter_v2
+  path: runs/adapter_v2_worldstrat_best_stage1/adapter_best.pt
+  in_ch: 8
+  mid: 128
+  out_ch: 4
+  num_blocks: 6
+  se_reduction: 8
+  spectral_mid: 32
+  residual_scale: 0.1
+
+datasets:
+  - name: naip
+    normalize_mode: fixed
+    normalize_hr: 255.0       # NAIP is 8-bit
+    band_order: [0, 1, 2, 3]
+    limit: null
+  - name: spot
+    normalize_mode: fixed
+    band_order: [0, 1, 2, 3]
+    limit: null
+  - name: venus
+    normalize_mode: fixed
+    band_order: [0, 1, 2, 3]
+    limit: null

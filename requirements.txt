@@ -5,6 +5,7 @@ tqdm
 omegaconf
 requests
 matplotlib
+Pillow
 
 # Torch (install CUDA build separately if needed)
 torch
@@ -18,6 +19,12 @@ huggingface-hub<1.0
 # SEN2NAIPv2 access (TACO)
 tacoreader==0.4.5
 rasterio
+
+# Geospatial web app / tiling
+mercantile
+rio-tiler
+pystac-client
+planetary-computer
 
 # Optional web viewer
 fastapi

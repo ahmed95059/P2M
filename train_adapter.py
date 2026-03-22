@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader, Dataset, Subset
 import sys
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "src"))
-from opensr_pro.datasets.sen2naipv2_taco import SEN2NAIPv2Taco
+from opensr_pro.datasets import build_dataset_from_config, split_indices_for_config
 from opensr_pro.metrics.sr_metrics import (
     ergas,
     ergas_loss,
@@ -23,6 +23,8 @@ from opensr_pro.metrics.sr_metrics import (
     simple_ssim,
 )
 from opensr_pro.models.adapter import AdapterNet
+from opensr_pro.models.adapter_v2 import AdapterNetV2
+from opensr_pro.metrics.losses import FFTLoss, GradientLoss, BandCorrelationLoss
 from opensr_pro.utils.io import ensure_dir, read_meta
 from opensr_pro.utils.seed import set_seed
 
@@ -109,34 +111,39 @@ class AverageMeter:
 def build_datasets(cfg):
     if not cfg.data.deterministic:
         print("Warning: forcing deterministic crops to match SR_base cache.")
-    base_ds = SEN2NAIPv2Taco(
-        taco_id=cfg.data.taco_id,
-        hr_crop=cfg.data.hr_crop,
-        scale=cfg.data.scale,
-        max_items=cfg.data.max_items,
-        normalize_lr=cfg.data.normalize_lr,
-        normalize_hr=cfg.data.normalize_hr,
-        seed=cfg.data.seed,
-        deterministic=True,
-        random_flip=cfg.data.random_flip,
-        random_rotate=cfg.data.random_rotate,
-    )
+    base_cfg = OmegaConf.create(OmegaConf.to_container(cfg.data, resolve=True))
+    base_cfg.deterministic = True
+    base_ds = build_dataset_from_config(base_cfg, return_hr=True)
 
     meta = read_meta(cfg.cache.sr_cache)
     n = int(meta.get("N", len(base_ds)))
     shape_str = meta.get("shape", f"(N,4,{cfg.data.hr_crop},{cfg.data.hr_crop})")
     shape = _parse_shape(shape_str, n)
 
+    if n != len(base_ds):
+        raise ValueError(
+            f"Cache size mismatch: cache has N={n}, dataset has N={len(base_ds)}. "
+            "Rebuild SR_base with the same dataset definition."
+        )
+
+    expected_pairs = {
+        "normalize_lr": str(float(cfg.data.normalize_lr)),
+        "normalize_hr": str(float(cfg.data.normalize_hr)),
+        "scale": str(int(cfg.data.scale)),
+        "data_type": str(OmegaConf.select(cfg.data, "type", default="sen2naipv2_taco")),
+    }
+    for key, expected in expected_pairs.items():
+        actual = meta.get(key)
+        if actual is not None and actual != expected:
+            raise ValueError(
+                f"SR_base cache mismatch for {key}: cache={actual}, config={expected}. "
+                "Rebuild the cache or align the config."
+            )
+
     _, dtype = _find_mmap(cfg.cache.sr_cache)
     cache_ds = CachedSRDataset(base_ds, cfg.cache.sr_cache, shape, dtype)
 
-    n = len(cache_ds)
-    indices = np.arange(n)
-    rng = np.random.default_rng(cfg.train.seed)
-    rng.shuffle(indices)
-    split = int(n * (1.0 - cfg.data.val_ratio))
-    train_idx = indices[:split]
-    val_idx = indices[split:]
+    train_idx, val_idx = split_indices_for_config(cache_ds.base_ds, cfg.data, cfg.train.seed)
 
     train_ds = Subset(cache_ds, train_idx)
     val_ds = Subset(cache_ds, val_idx)
@@ -165,6 +172,53 @@ def load_checkpoint(path, model, optimizer, scaler, device):
     if scaler is not None and ckpt.get("scaler") is not None:
         scaler.load_state_dict(ckpt["scaler"])
     return ckpt.get("epoch", 0), ckpt.get("best_val", float("inf")), ckpt.get("no_improve", 0)
+
+
+def _build_model(cfg, device):
+    """Build adapter model based on config type."""
+    model_type = OmegaConf.select(cfg, "model.type", default="adapter")
+    if model_type == "adapter_v2":
+        model = AdapterNetV2(
+            in_ch=cfg.model.in_ch,
+            mid=cfg.model.mid,
+            out_ch=cfg.model.out_ch,
+            num_blocks=int(OmegaConf.select(cfg, "model.num_blocks", default=6)),
+            se_reduction=int(OmegaConf.select(cfg, "model.se_reduction", default=8)),
+            spectral_mid=int(OmegaConf.select(cfg, "model.spectral_mid", default=32)),
+        ).to(device)
+    else:
+        model = AdapterNet(in_ch=cfg.model.in_ch, mid=cfg.model.mid, out_ch=cfg.model.out_ch).to(device)
+    n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Model: {model_type} ({n_params:,} trainable params)")
+    return model
+
+
+def _build_loss_modules(cfg, device):
+    """Build extra loss modules (FFT, Gradient, BandCorrelation) if configured."""
+    modules = {}
+    if float(OmegaConf.select(cfg, "train.loss.fft", default=0)) > 0:
+        modules["fft"] = FFTLoss().to(device)
+    if float(OmegaConf.select(cfg, "train.loss.gradient", default=0)) > 0:
+        modules["gradient"] = GradientLoss().to(device)
+    if float(OmegaConf.select(cfg, "train.loss.band_corr", default=0)) > 0:
+        modules["band_corr"] = BandCorrelationLoss().to(device)
+    return modules
+
+
+def _build_scheduler(cfg, optimizer):
+    """Build LR scheduler if configured."""
+    sched_cfg = OmegaConf.select(cfg, "train.scheduler", default=None)
+    if sched_cfg is None:
+        return None, 0
+    sched_type = OmegaConf.select(sched_cfg, "type", default="none")
+    warmup_steps = int(OmegaConf.select(sched_cfg, "warmup_steps", default=0))
+    if sched_type == "cosine":
+        eta_min_ratio = float(OmegaConf.select(sched_cfg, "eta_min_ratio", default=0.01))
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max=cfg.train.epochs, eta_min=cfg.train.lr * eta_min_ratio,
+        )
+        return scheduler, warmup_steps
+    return None, 0
 
 
 def main():
@@ -232,11 +286,15 @@ def main():
         drop_last=False,
     )
 
-    model = AdapterNet(in_ch=cfg.model.in_ch, mid=cfg.model.mid, out_ch=cfg.model.out_ch).to(device)
+    model = _build_model(cfg, device)
+    residual_scale = float(OmegaConf.select(cfg, "model.residual_scale", default=1.0))
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.train.lr, weight_decay=cfg.train.weight_decay)
+    scheduler, warmup_steps = _build_scheduler(cfg, optimizer)
     use_amp = cfg.train.amp and device == "cuda"
     amp_device = "cuda" if device == "cuda" else "cpu"
     scaler = amp.GradScaler(amp_device, enabled=use_amp)
+
+    loss_modules = _build_loss_modules(cfg, device)
 
     start_epoch = 1
     best_val = float("inf")
@@ -244,16 +302,21 @@ def main():
     if cfg.train.resume:
         start_epoch, best_val, no_improve = load_checkpoint(cfg.train.resume, model, optimizer, scaler, device)
         start_epoch += 1
+        # Allow a resumed run to use a new LR passed via config/CLI.
+        for pg in optimizer.param_groups:
+            pg["lr"] = cfg.train.lr
 
     train_log_path = os.path.join(out_dir, "train_log.csv")
     val_log_path = os.path.join(out_dir, "val_log.csv")
     if start_epoch == 1:
         with open(train_log_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
-            writer.writerow(["epoch", "loss", "l1", "sam", "ergas", "time_sec"])
+            writer.writerow(["epoch", "loss", "l1", "sam", "ergas", "lr", "time_sec"])
         with open(val_log_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(["epoch", "val_loss", "psnr", "ssim", "sam", "ergas"])
+
+    global_step = 0
 
     for epoch in range(start_epoch, cfg.train.epochs + 1):
         model.train()
@@ -262,8 +325,17 @@ def main():
         l1_meter = AverageMeter()
         sam_meter = AverageMeter()
         erg_meter = AverageMeter()
+        non_finite_detected = False
 
         for step, (lr, hr, sr_base) in enumerate(train_loader, start=1):
+            global_step += 1
+
+            # Warmup LR
+            if warmup_steps > 0 and global_step <= warmup_steps:
+                warmup_factor = global_step / warmup_steps
+                for pg in optimizer.param_groups:
+                    pg["lr"] = cfg.train.lr * warmup_factor
+
             lr = lr.to(device, non_blocking=True)
             hr = hr.to(device, non_blocking=True)
             sr_base = sr_base.to(device, non_blocking=True)
@@ -274,7 +346,7 @@ def main():
             optimizer.zero_grad(set_to_none=True)
             with amp.autocast(device_type=amp_device, enabled=use_amp):
                 residual = model(inp)
-                sr = (sr_base + residual).clamp(0, 1)
+                sr = (sr_base + residual_scale * residual).clamp(0, 1)
                 l1 = F.l1_loss(sr, hr)
                 sam = sam_deg_loss(sr, hr)
                 erg = ergas_loss(sr, hr, scale=cfg.data.scale)
@@ -283,6 +355,26 @@ def main():
                     + cfg.train.loss.sam * sam
                     + cfg.train.loss.ergas * erg
                 )
+
+                # Extra losses (FFT, gradient, band_corr)
+                w_fft = float(OmegaConf.select(cfg, "train.loss.fft", default=0))
+                if w_fft > 0 and "fft" in loss_modules:
+                    loss = loss + w_fft * loss_modules["fft"](sr, hr)
+                w_grad = float(OmegaConf.select(cfg, "train.loss.gradient", default=0))
+                if w_grad > 0 and "gradient" in loss_modules:
+                    loss = loss + w_grad * loss_modules["gradient"](sr, hr)
+                w_bcorr = float(OmegaConf.select(cfg, "train.loss.band_corr", default=0))
+                if w_bcorr > 0 and "band_corr" in loss_modules:
+                    loss = loss + w_bcorr * loss_modules["band_corr"](sr, hr)
+
+            if not torch.isfinite(loss):
+                print(
+                    f"Non-finite loss detected at epoch {epoch} step {step}: "
+                    f"loss={loss.item()} l1={l1.item()} sam={sam.item()} ergas={erg.item()}. "
+                    "Stopping this run early."
+                )
+                non_finite_detected = True
+                break
 
             scaler.scale(loss).backward()
             if cfg.train.grad_clip and cfg.train.grad_clip > 0:
@@ -297,16 +389,26 @@ def main():
             erg_meter.update(erg.item(), lr.size(0))
 
             if step % cfg.train.log_every == 0:
+                current_lr = optimizer.param_groups[0]["lr"]
                 print(
                     f"Epoch {epoch}/{cfg.train.epochs} step {step} "
                     f"loss {loss_meter.avg:.4f} l1 {l1_meter.avg:.4f} "
-                    f"sam {sam_meter.avg:.4f} ergas {erg_meter.avg:.4f}"
+                    f"sam {sam_meter.avg:.4f} ergas {erg_meter.avg:.4f} "
+                    f"lr {current_lr:.2e}"
                 )
 
+        if non_finite_detected:
+            break
+
+        # Step scheduler after warmup
+        if scheduler is not None and global_step > warmup_steps:
+            scheduler.step()
+
         train_time = time.time() - t0
+        current_lr = optimizer.param_groups[0]["lr"]
         with open(train_log_path, "a", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
-            writer.writerow([epoch, loss_meter.avg, l1_meter.avg, sam_meter.avg, erg_meter.avg, train_time])
+            writer.writerow([epoch, loss_meter.avg, l1_meter.avg, sam_meter.avg, erg_meter.avg, current_lr, train_time])
 
         model.eval()
         val_loss_meter = AverageMeter()
@@ -324,7 +426,7 @@ def main():
                 inp = torch.cat([sr_base, lr_up], dim=1)
                 with amp.autocast(device_type=amp_device, enabled=use_amp):
                     residual = model(inp)
-                sr = (sr_base + residual).clamp(0, 1)
+                sr = (sr_base + residual_scale * residual).clamp(0, 1)
 
                 l1 = F.l1_loss(sr, hr)
                 sam = sam_deg_loss(sr, hr)

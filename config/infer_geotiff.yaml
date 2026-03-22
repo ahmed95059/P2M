@@ -25,6 +25,8 @@ model:
   opensr_cfg_url: https://raw.githubusercontent.com/ESAOpenSR/opensr-model/refs/heads/main/opensr_model/configs/config_10m.yaml
   sampling_steps: 20
   ckpt_version: null
+  finetune_path: null
+  use_ema: true
   device: cuda
 
 adapter:

@@ -1,0 +1,43 @@
+input:
+  path: data/la_crop_test.tif
+
+output:
+  path: outputs/la_crop_sr_v2_x4.tif
+  dtype: uint16
+  scale: 10000.0
+  write_cog: false
+  ndvi: true
+  ndvi_scale: 10000.0
+  tmp_dir: cache/tiling_v2_quick
+
+data:
+  band_order: [0, 1, 2, 3]
+  normalize_lr: 10000.0
+  scale: 4
+
+tile:
+  lr_size: 128
+  lr_overlap: 32
+
+model:
+  opensr_cfg_url: https://raw.githubusercontent.com/ESAOpenSR/opensr-model/refs/heads/main/opensr_model/configs/config_10m.yaml
+  sampling_steps: 20
+  ckpt_version: null
+  finetune_path: null
+  lora_path: runs/diffusion_lora_worldstrat/lora_best.pt
+  lora_rank: 16
+  lora_alpha: 1.0
+  use_ema: true
+  device: cuda
+
+adapter:
+  enable: true
+  type: adapter_v2
+  path: runs/adapter_v2_worldstrat_best_stage1/adapter_best.pt
+  in_ch: 8
+  mid: 128
+  out_ch: 4
+  num_blocks: 6
+  se_reduction: 8
+  spectral_mid: 32
+  residual_scale: 0.1

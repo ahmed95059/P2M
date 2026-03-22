@@ -1,0 +1,93 @@
+{
+  "tileRoot": "../tiles",
+  "locations": [
+    {
+      "id": "chi",
+      "label": "US/Chicago",
+      "center": [
+        41.8781,
+        -87.6298
+      ],
+      "zoom": 12,
+      "minZoom": 12,
+      "maxZoom": 17,
+      "bounds": [
+        [
+          41.75,
+          -87.8
+        ],
+        [
+          42.05,
+          -87.5
+        ]
+      ],
+      "available": false
+    },
+    {
+      "id": "la",
+      "label": "US/LA",
+      "center": [
+        34.010053,
+        -118.350595
+      ],
+      "zoom": 13,
+      "minZoom": 12,
+      "maxZoom": 17,
+      "bounds": [
+        [
+          33.895675,
+          -118.554076
+        ],
+        [
+          34.124431,
+          -118.147113
+        ]
+      ],
+      "available": true
+    },
+    {
+      "id": "nyc",
+      "label": "US/NYC",
+      "center": [
+        40.7128,
+        -74.006
+      ],
+      "zoom": 12,
+      "minZoom": 12,
+      "maxZoom": 17,
+      "bounds": [
+        [
+          40.55,
+          -74.2
+        ],
+        [
+          40.9,
+          -73.7
+        ]
+      ],
+      "available": false
+    },
+    {
+      "id": "sf",
+      "label": "US/SF",
+      "center": [
+        37.7749,
+        -122.4194
+      ],
+      "zoom": 12,
+      "minZoom": 12,
+      "maxZoom": 17,
+      "bounds": [
+        [
+          37.65,
+          -122.55
+        ],
+        [
+          37.85,
+          -122.25
+        ]
+      ],
+      "available": false
+    }
+  ]
+}

@@ -201,6 +201,7 @@ def _bar_chart(path, title, categories, series_names, values_map, y_label):
     parts.append(f'<line x1="{ml}" y1="{height - mb}" x2="{width - mr}" y2="{height - mb}" stroke="#111" stroke-width="2"/>')
     parts.append(f'<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{height - mb}" stroke="#111" stroke-width="2"/>')
 
+    value_labels = []
     for c_idx, category in enumerate(categories):
         gx = ml + c_idx * group_w + group_w * 0.5
         start = gx - (n_series * bar_w + (n_series - 1) * gap_w) / 2.0
@@ -213,9 +214,8 @@ def _bar_chart(path, title, categories, series_names, values_map, y_label):
             top = min(y, yb)
             color = COLORS.get(method, "#444")
             parts.append(f'<rect x="{x:.2f}" y="{top:.2f}" width="{bar_w:.2f}" height="{h:.2f}" fill="{color}" />')
-            parts.append(
-                f'<text x="{x + bar_w / 2:.2f}" y="{top - 8:.2f}" font-size="12" text-anchor="middle" fill="#333">{value:.2f}</text>'
-            )
+            label_y = max(mt + 14, top - 8)
+            value_labels.append((x + bar_w / 2.0, label_y, f"{value:.2f}"))
 
         parts.append(
             f'<text x="{gx:.2f}" y="{height - mb + 34}" font-size="16" text-anchor="middle" fill="#111">{category}</text>'
@@ -235,6 +235,13 @@ def _bar_chart(path, title, categories, series_names, values_map, y_label):
         color = COLORS.get(method, "#444")
         parts.append(f'<rect x="{lg_x + 14}" y="{yy - 8}" width="24" height="16" fill="{color}" />')
         parts.append(f'<text x="{lg_x + 50}" y="{yy + 6}" font-size="16" fill="#111">{method}</text>')
+
+    # Draw labels last so they are never hidden by bars.
+    for x, y, text in value_labels:
+        parts.append(
+            f'<text x="{x:.2f}" y="{y:.2f}" font-size="12" font-weight="600" '
+            f'text-anchor="middle" fill="#111" stroke="#fff" stroke-width="3" paint-order="stroke">{text}</text>'
+        )
 
     parts.append("</svg>")
     with open(path, "w", encoding="utf-8") as f:

@@ -1,0 +1,51 @@
+data:
+  type: worldstrat_manifest
+  manifest_path: data/worldstrat_manifest.csv
+  root_dir: null
+  use_manifest_split: true
+  train_split: train
+  val_split: val
+  split: null
+  hr_crop: 256
+  scale: 4
+  max_items: null
+  normalize_lr: 1.0         # WorldStrat LR is already float32 reflectance
+  normalize_hr: 10000.0     # WorldStrat HR pansharpened product is uint16
+  lr_band_order: [3, 2, 1, 7]
+  hr_band_order: [0, 1, 2, 3]
+  seed: 123
+  deterministic: false
+  random_flip: true
+  random_rotate: true
+  val_ratio: 0.1
+  num_workers: 4
+  pin_memory: true
+
+model:
+  opensr_cfg_url: https://raw.githubusercontent.com/ESAOpenSR/opensr-model/refs/heads/main/opensr_model/configs/config_10m.yaml
+  ckpt_version: null
+  encode_conditioning: true
+  use_lora: true
+  lora_rank: 16
+  lora_alpha: 1.0
+
+train:
+  out_dir: runs/diffusion_lora_worldstrat
+  epochs: 5
+  batch_size: 1
+  lr: 5.0e-5
+  weight_decay: 0.0
+  grad_clip: 1.0
+  amp: true
+  log_every: 50
+  seed: 123
+  deterministic: false
+  device: cuda
+  resume: null
+  accum_steps: 4
+  loss:
+    type: l2
+  early_stop:
+    enable: true
+    patience: 2
+    min_delta: 0.0

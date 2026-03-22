@@ -1,0 +1,41 @@
+data:
+  type: sen2naipv2_taco
+  taco_id: "C:\\P2M\\sen2naipv2-crosssensor.taco"
+  hr_crop: 512
+  scale: 4
+  max_items: null
+  normalize_lr: 10000.0
+  normalize_hr: 10000.0
+  seed: 123
+  deterministic: false
+  random_flip: true
+  random_rotate: true
+  val_ratio: 0.1
+  num_workers: 0
+  pin_memory: false
+
+model:
+  opensr_cfg_url: https://raw.githubusercontent.com/ESAOpenSR/opensr-model/refs/heads/main/opensr_model/configs/config_10m.yaml
+  ckpt_version: null
+  encode_conditioning: true
+
+train:
+  out_dir: runs/diffusion_crosssensor
+  epochs: 5
+  batch_size: 2
+  lr: 1.0e-5
+  weight_decay: 0.0
+  grad_clip: 1.0
+  amp: true
+  log_every: 50
+  seed: 123
+  deterministic: false
+  device: cuda
+  resume: null
+  accum_steps: 1
+  loss:
+    type: l2
+  early_stop:
+    enable: true
+    patience: 2
+    min_delta: 0.0

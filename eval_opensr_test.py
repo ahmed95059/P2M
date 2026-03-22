@@ -18,6 +18,8 @@ import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), "src"))
 from opensr_pro.metrics.sr_metrics import ergas, psnr, sam_deg, simple_ssim
 from opensr_pro.models.adapter import AdapterNet
+from opensr_pro.models.adapter_v2 import AdapterNetV2
+from opensr_pro.models.lora import inject_lora, load_lora_state
 from opensr_pro.utils.seed import set_seed
 
 
@@ -33,6 +35,41 @@ def _load_pretrained(model, ckpt_version: str | None):
         return model.load_pretrained()
     except TypeError:
         return model.load_pretrained(ckpt_version)
+
+
+def _load_module_state(module, state_dict):
+    incompatible = module.load_state_dict(state_dict, strict=False)
+    missing = len(getattr(incompatible, "missing_keys", []))
+    unexpected = len(getattr(incompatible, "unexpected_keys", []))
+    return missing, unexpected
+
+
+def _load_finetuned_unet(cfg, srdiff, device):
+    path = OmegaConf.select(cfg, "model.finetune_path", default=None)
+    lora_path = OmegaConf.select(cfg, "model.lora_path", default=None)
+
+    if path:
+        ckpt = torch.load(path, map_location=device)
+        state = ckpt.get("model", ckpt.get("unet", ckpt))
+        full_ldm_prefixes = ("model.", "first_stage_model.", "cond_stage_model.", "model_ema.")
+        target = srdiff.model if any(key.startswith(full_ldm_prefixes) for key in state.keys()) else srdiff.model.model
+        missing, unexpected = _load_module_state(target, state)
+        target_name = "ldm" if target is srdiff.model else "unet"
+        print(f"Loaded finetuned weights from {path} into {target_name} (missing={missing}, unexpected={unexpected})")
+
+        use_ema = bool(OmegaConf.select(cfg, "model.use_ema", default=False))
+        if use_ema and "ema" in ckpt and getattr(srdiff.model, "use_ema", False):
+            srdiff.model.model_ema.load_state_dict(ckpt["ema"], strict=False)
+            srdiff.model.model_ema.copy_to(srdiff.model.model)
+
+    if lora_path:
+        lora_rank = int(OmegaConf.select(cfg, "model.lora_rank", default=16))
+        lora_alpha = float(OmegaConf.select(cfg, "model.lora_alpha", default=1.0))
+        inject_lora(srdiff.model.model, rank=lora_rank, alpha=lora_alpha)
+        srdiff.model = srdiff.model.to(device)
+        lora_state = torch.load(lora_path, map_location=device)
+        load_lora_state(srdiff.model.model, lora_state)
+        print(f"Loaded LoRA weights from {lora_path}")
 
 
 def _to_tensor(arr):
@@ -87,14 +124,28 @@ def _extract_lr_hr_arrays(ds):
 
 
 def _normalize(t, mode: str, scale: float | None):
+    mx = float(t.max())
     if mode == "auto":
-        mx = float(t.max())
         if mx > 1.5:
             return t / mx
         return t
     if scale and scale > 0:
+        # Some opensr-test loaders already return reflectance in [0,1].
+        # Avoid destroying the dynamic range by dividing again by 255/10000.
+        if mx <= 1.5 and scale > 1.5:
+            return t
         return t / scale
     return t
+
+
+def _dataset_normalization_defaults(name: str):
+    key = (name or "").lower()
+    defaults = {
+        "naip": {"mode": "fixed", "lr": 10000.0, "hr": 255.0},
+        "spot": {"mode": "fixed", "lr": 10000.0, "hr": 10000.0},
+        "venus": {"mode": "fixed", "lr": 10000.0, "hr": 10000.0},
+    }
+    return defaults.get(key, {"mode": "fixed", "lr": 10000.0, "hr": 10000.0})
 
 
 def _select_bands(t, band_order):
@@ -106,7 +157,18 @@ def _select_bands(t, band_order):
 def _load_adapter(cfg, device):
     if not cfg.adapter.path:
         return None
-    model = AdapterNet(in_ch=cfg.adapter.in_ch, mid=cfg.adapter.mid, out_ch=cfg.adapter.out_ch).to(device)
+    adapter_type = OmegaConf.select(cfg, "adapter.type", default="adapter")
+    if adapter_type == "adapter_v2":
+        model = AdapterNetV2(
+            in_ch=cfg.adapter.in_ch,
+            mid=cfg.adapter.mid,
+            out_ch=cfg.adapter.out_ch,
+            num_blocks=int(OmegaConf.select(cfg, "adapter.num_blocks", default=6)),
+            se_reduction=int(OmegaConf.select(cfg, "adapter.se_reduction", default=8)),
+            spectral_mid=int(OmegaConf.select(cfg, "adapter.spectral_mid", default=32)),
+        ).to(device)
+    else:
+        model = AdapterNet(in_ch=cfg.adapter.in_ch, mid=cfg.adapter.mid, out_ch=cfg.adapter.out_ch).to(device)
     ckpt = torch.load(cfg.adapter.path, map_location=device)
     state = ckpt.get("model", ckpt)
     model.load_state_dict(state)
@@ -140,9 +202,11 @@ def main():
     cfg_model = _load_opensr_cfg(cfg.model.opensr_cfg_url)
     srdiff = opensr_model.SRLatentDiffusion(cfg_model, device=device)
     _load_pretrained(srdiff, cfg.model.ckpt_version or getattr(cfg_model, "ckpt_version", None))
+    _load_finetuned_unet(cfg, srdiff, device)
     srdiff.eval()
 
     adapter = _load_adapter(cfg, device) if cfg.adapter.enable else None
+    residual_scale = float(OmegaConf.select(cfg, "adapter.residual_scale", default=1.0))
 
     with open(out_csv, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
@@ -171,17 +235,10 @@ def main():
         band_order_lr = list(band_order_lr) if band_order_lr is not None else None
         band_order_hr = list(band_order_hr) if band_order_hr is not None else None
 
-        lr_scale = OmegaConf.select(d, "normalize_lr", default=None)
-        if lr_scale is None:
-            lr_scale = cfg.normalize.lr
-
-        hr_scale = OmegaConf.select(d, "normalize_hr", default=None)
-        if hr_scale is None:
-            hr_scale = cfg.normalize.hr
-
-        norm_mode = OmegaConf.select(d, "normalize_mode", default=None)
-        if norm_mode is None:
-            norm_mode = cfg.normalize.mode
+        defaults = _dataset_normalization_defaults(name)
+        lr_scale = OmegaConf.select(d, "normalize_lr", default=OmegaConf.select(cfg, "normalize.lr", default=defaults["lr"]))
+        hr_scale = OmegaConf.select(d, "normalize_hr", default=OmegaConf.select(cfg, "normalize.hr", default=defaults["hr"]))
+        norm_mode = OmegaConf.select(d, "normalize_mode", default=OmegaConf.select(cfg, "normalize.mode", default=defaults["mode"]))
 
         count = 0
         meters = {
@@ -237,7 +294,7 @@ def main():
                 if adapter is not None:
                     inp = torch.cat([sr_base, lr_up], dim=1)
                     residual = adapter(inp)
-                    sr_adapt = (sr_base + residual).clamp(0, 1)
+                    sr_adapt = (sr_base + residual_scale * residual).clamp(0, 1)
                 else:
                     sr_adapt = None
 

@@ -1,0 +1,64 @@
+data:
+  type: worldstrat_manifest
+  manifest_path: data/worldstrat_manifest.csv
+  root_dir: null
+  use_manifest_split: true
+  train_split: train
+  val_split: val
+  split: null
+  hr_crop: 256
+  scale: 4
+  max_items: null
+  normalize_lr: 1.0
+  normalize_hr: 10000.0
+  lr_band_order: [3, 2, 1, 7]
+  hr_band_order: [0, 1, 2, 3]
+  seed: 123
+  deterministic: true
+  random_flip: true
+  random_rotate: true
+  val_ratio: 0.1
+  num_workers: 4
+  pin_memory: true
+
+cache:
+  sr_cache: cache/worldstrat_srbase_steps20
+
+model:
+  type: adapter_v2
+  in_ch: 8
+  mid: 128
+  out_ch: 4
+  num_blocks: 6
+  se_reduction: 8
+  spectral_mid: 32
+  residual_scale: 0.1
+
+train:
+  out_dir: runs/adapter_v2_worldstrat_best_stage1
+  epochs: 20
+  batch_size: 4
+  lr: 1.0e-4
+  weight_decay: 5.0e-5
+  grad_clip: 0.5
+  amp: true
+  log_every: 50
+  seed: 123
+  deterministic: false
+  device: cuda
+  resume: null
+  scheduler:
+    type: cosine
+    warmup_steps: 500
+    eta_min_ratio: 0.02
+  loss:
+    l1: 1.0
+    sam: 0.03
+    ergas: 0.01
+    fft: 0.0
+    gradient: 0.0
+    band_corr: 0.0
+  early_stop:
+    enable: true
+    patience: 6
+    min_delta: 0.0001

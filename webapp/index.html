@@ -291,184 +291,222 @@
       crossorigin=""
     ></script>
     <script>
-      const locations = [
-        // Bounds computed from existing z12 tiles (x 699-703, y 1634-1637)
-        { id: "la", label: "US/LA", center: [34.02, -118.34], zoom: 13, minZoom: 12, maxZoom: 17, bounds: [[33.8704, -118.5645], [34.1618, -118.1250]], available: true },
-        { id: "sf", label: "US/SF", center: [37.7749, -122.4194], zoom: 12, minZoom: 12, maxZoom: 17, bounds: [[37.65, -122.55], [37.85, -122.25]], available: false },
-        { id: "nyc", label: "US/NYC", center: [40.7128, -74.006], zoom: 12, minZoom: 12, maxZoom: 17, bounds: [[40.55, -74.2], [40.9, -73.7]], available: false },
-        { id: "chi", label: "US/Chicago", center: [41.8781, -87.6298], zoom: 12, minZoom: 12, maxZoom: 17, bounds: [[41.75, -87.8], [42.05, -87.5]], available: false },
-      ];
-
-      let activeLoc = locations[0];
-      const tileUrl = (loc, kind) => `http://localhost:8000/tiles/${loc}_${kind}/{z}/{x}/{y}.png`;
-
-      const map = L.map("map", {
-        maxBounds: L.latLngBounds(activeLoc.bounds),
-        maxBoundsViscosity: 1.0,
-        minZoom: activeLoc.minZoom,
-        maxZoom: activeLoc.maxZoom,
-      }).setView(activeLoc.center, activeLoc.zoom);
-
-      const errorTile = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
-
-      const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-        attribution: "&copy; OpenStreetMap",
-      }).addTo(map);
-
-      const lrLayer = L.tileLayer(tileUrl(activeLoc.id, "lr"), {
-        maxZoom: activeLoc.maxZoom,
-        minZoom: activeLoc.minZoom,
-        tileSize: 256,
-        noWrap: true,
-        bounds: L.latLngBounds(activeLoc.bounds),
-        keepBuffer: 0,
-        errorTileUrl: errorTile,
-        attribution: "OpenSR Pro",
-      });
-
-      const srLayer = L.tileLayer(tileUrl(activeLoc.id, "sr"), {
-        maxZoom: activeLoc.maxZoom,
-        minZoom: activeLoc.minZoom,
-        tileSize: 256,
-        noWrap: true,
-        bounds: L.latLngBounds(activeLoc.bounds),
-        keepBuffer: 0,
-        errorTileUrl: errorTile,
-        attribution: "OpenSR Pro",
-      });
-
-      lrLayer.addTo(map);
-      srLayer.addTo(map);
-
-      const boundsLayer = L.rectangle(L.latLngBounds(activeLoc.bounds), {
-        color: "#4aa3ff",
-        weight: 1,
-        fillOpacity: 0.03,
-      }).addTo(map);
-
-      const zoomChip = document.getElementById("zoomChip");
-      const statusText = document.getElementById("statusText");
-      const debugText = document.getElementById("debugText");
-      const cursorText = document.getElementById("cursorText");
-      const notice = document.getElementById("notice");
-      const sbs = document.getElementById("sbs");
-      const sbsRange = document.getElementById("sbsRange");
-
-      const updateDebugTile = () => {
-        const z = Math.max(activeLoc.minZoom, Math.min(activeLoc.maxZoom, map.getZoom()));
-        const center = map.getCenter();
-        const tile = map.project(center, z).divideBy(256).floor();
-        const url = tileUrl(activeLoc.id, "lr")
-          .replace("{z}", z)
-          .replace("{x}", tile.x)
-          .replace("{y}", tile.y);
-        debugText.innerHTML = `Sample tile: <a href="${url}" target="_blank">${z}/${tile.x}/${tile.y}.png</a>`;
+      const fallbackConfig = {
+        tileRoot: "../tiles",
+        locations: [
+          { id: "la", label: "US/LA", center: [34.02, -118.34], zoom: 13, minZoom: 12, maxZoom: 17, bounds: [[33.8704, -118.5645], [34.1618, -118.1250]], available: true },
+          { id: "sf", label: "US/SF", center: [37.7749, -122.4194], zoom: 12, minZoom: 12, maxZoom: 17, bounds: [[37.65, -122.55], [37.85, -122.25]], available: false },
+          { id: "nyc", label: "US/NYC", center: [40.7128, -74.006], zoom: 12, minZoom: 12, maxZoom: 17, bounds: [[40.55, -74.2], [40.9, -73.7]], available: false },
+          { id: "chi", label: "US/Chicago", center: [41.8781, -87.6298], zoom: 12, minZoom: 12, maxZoom: 17, bounds: [[41.75, -87.8], [42.05, -87.5]], available: false },
+        ],
       };
 
-      map.on("zoomend", () => {
-        zoomChip.textContent = `z${map.getZoom()}`;
-        updateDebugTile();
-      });
-
-      map.on("mousemove", (e) => {
-        cursorText.textContent = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
-      });
-      map.on("moveend", updateDebugTile);
-
-      const showNotice = (msg) => {
-        notice.textContent = msg;
-        notice.classList.add("show");
-        setTimeout(() => notice.classList.remove("show"), 1200);
+      const normalizeConfig = (data) => {
+        if (Array.isArray(data)) {
+          return { tileRoot: "../tiles", locations: data };
+        }
+        if (!data || !Array.isArray(data.locations) || data.locations.length === 0) {
+          return fallbackConfig;
+        }
+        return {
+          tileRoot: data.tileRoot || "../tiles",
+          locations: data.locations,
+        };
       };
 
-      const topbar = document.getElementById("topbar");
-      const setActivePill = (id) => {
-        document.querySelectorAll(".pill").forEach((el) => {
-          el.classList.toggle("active", el.dataset.id === id);
-        });
-      };
-
-      locations.forEach((loc) => {
-        const pill = document.createElement("button");
-        pill.className = `pill${loc.available ? "" : " disabled"}`;
-        pill.dataset.id = loc.id;
-        pill.textContent = loc.label;
-        pill.addEventListener("click", () => {
-          if (!loc.available) {
-            showNotice("Tiles not generated for this zone yet");
-            return;
+      const loadConfig = async () => {
+        try {
+          const res = await fetch("./zones.json", { cache: "no-store" });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
           }
+          return normalizeConfig(await res.json());
+        } catch (err) {
+          console.warn("Falling back to built-in zone config:", err);
+          return fallbackConfig;
+        }
+      };
+
+      const buildTileUrl = (tileRoot, zoneId, kind) => {
+        const base = tileRoot.replace(/\/$/, "");
+        return `${base}/${zoneId}_${kind}/{z}/{x}/{y}.png`;
+      };
+
+      const init = async () => {
+        const appConfig = await loadConfig();
+        const locations = appConfig.locations;
+        let activeLoc = locations.find((loc) => loc.available) || locations[0];
+
+        const tileUrl = (loc, kind) => buildTileUrl(appConfig.tileRoot, loc, kind);
+        const errorTile = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
+
+        const map = L.map("map", {
+          maxBounds: L.latLngBounds(activeLoc.bounds),
+          maxBoundsViscosity: 1.0,
+          minZoom: activeLoc.minZoom,
+          maxZoom: activeLoc.maxZoom,
+        }).setView(activeLoc.center, activeLoc.zoom);
+
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 19,
+          attribution: "&copy; OpenStreetMap",
+        }).addTo(map);
+
+        const lrLayer = L.tileLayer(tileUrl(activeLoc.id, "lr"), {
+          maxZoom: activeLoc.maxZoom,
+          minZoom: activeLoc.minZoom,
+          tileSize: 256,
+          noWrap: true,
+          bounds: L.latLngBounds(activeLoc.bounds),
+          keepBuffer: 0,
+          errorTileUrl: errorTile,
+          attribution: "OpenSR Pro",
+        });
+
+        const srLayer = L.tileLayer(tileUrl(activeLoc.id, "sr"), {
+          maxZoom: activeLoc.maxZoom,
+          minZoom: activeLoc.minZoom,
+          tileSize: 256,
+          noWrap: true,
+          bounds: L.latLngBounds(activeLoc.bounds),
+          keepBuffer: 0,
+          errorTileUrl: errorTile,
+          attribution: "OpenSR Pro",
+        });
+
+        lrLayer.addTo(map);
+        srLayer.addTo(map);
+
+        const boundsLayer = L.rectangle(L.latLngBounds(activeLoc.bounds), {
+          color: "#4aa3ff",
+          weight: 1,
+          fillOpacity: 0.03,
+        }).addTo(map);
+
+        const zoomChip = document.getElementById("zoomChip");
+        const statusText = document.getElementById("statusText");
+        const debugText = document.getElementById("debugText");
+        const cursorText = document.getElementById("cursorText");
+        const notice = document.getElementById("notice");
+        const sbs = document.getElementById("sbs");
+        const sbsRange = document.getElementById("sbsRange");
+        const topbar = document.getElementById("topbar");
+        const modeRgb = document.getElementById("modeRgb");
+        const modeNdvi = document.getElementById("modeNdvi");
+        const modeBands = document.getElementById("modeBands");
+        const centerBtn = document.getElementById("centerBtn");
+
+        const updateDebugTile = () => {
+          const z = Math.max(activeLoc.minZoom, Math.min(activeLoc.maxZoom, map.getZoom()));
+          const center = map.getCenter();
+          const tile = map.project(center, z).divideBy(256).floor();
+          const url = tileUrl(activeLoc.id, "lr")
+            .replace("{z}", z)
+            .replace("{x}", tile.x)
+            .replace("{y}", tile.y);
+          debugText.innerHTML = `Sample tile: <a href="${url}" target="_blank">${z}/${tile.x}/${tile.y}.png</a>`;
+        };
+
+        const showNotice = (msg) => {
+          notice.textContent = msg;
+          notice.classList.add("show");
+          setTimeout(() => notice.classList.remove("show"), 1200);
+        };
+
+        const setActivePill = (id) => {
+          document.querySelectorAll(".pill").forEach((el) => {
+            el.classList.toggle("active", el.dataset.id === id);
+          });
+        };
+
+        const syncClip = () => {
+          const srEl = srLayer.getContainer();
+          const size = map.getSize();
+          const x = (sbsRange.value / 100) * size.x;
+          if (srEl) {
+            srEl.style.clip = `rect(0px, ${size.x}px, ${size.y}px, ${x}px)`;
+          }
+          sbs.style.left = `${x}px`;
+          sbs.style.top = `${size.y / 2}px`;
+        };
+
+        const applyLocation = (loc, fit = true) => {
           activeLoc = loc;
+          const bounds = L.latLngBounds(loc.bounds);
           lrLayer.setUrl(tileUrl(loc.id, "lr"));
           srLayer.setUrl(tileUrl(loc.id, "sr"));
-          const bounds = L.latLngBounds(loc.bounds);
           lrLayer.setBounds(bounds);
           srLayer.setBounds(bounds);
           boundsLayer.setBounds(bounds);
           map.setMinZoom(loc.minZoom);
           map.setMaxZoom(loc.maxZoom);
           map.setMaxBounds(bounds);
-          map.fitBounds(bounds);
+          if (fit) {
+            map.fitBounds(bounds);
+          } else {
+            map.setView(loc.center, loc.zoom);
+          }
           setActivePill(loc.id);
           statusText.textContent = `Compare: LR (left) vs SR (right)`;
           updateDebugTile();
+          syncClip();
+        };
+
+        locations.forEach((loc) => {
+          const pill = document.createElement("button");
+          pill.className = `pill${loc.available ? "" : " disabled"}`;
+          pill.dataset.id = loc.id;
+          pill.textContent = loc.label;
+          pill.addEventListener("click", () => {
+            if (!loc.available) {
+              showNotice("Tiles not generated for this zone yet");
+              return;
+            }
+            applyLocation(loc);
+          });
+          topbar.appendChild(pill);
         });
-        topbar.appendChild(pill);
-      });
 
-      const brand = document.createElement("div");
-      brand.className = "brand";
-      brand.innerHTML = `<span>OpenSR Pro</span><span class="brand-badge">SR x4</span>`;
-      topbar.appendChild(brand);
-      setActivePill(activeLoc.id);
+        const brand = document.createElement("div");
+        brand.className = "brand";
+        brand.innerHTML = `<span>OpenSR Pro</span><span class="brand-badge">SR x4</span>`;
+        topbar.appendChild(brand);
 
-      const onTileError = () => {
-        statusText.textContent = "Tiles missing outside bounds";
-      };
-      lrLayer.on("tileerror", onTileError);
-      srLayer.on("tileerror", onTileError);
+        map.on("zoomend", () => {
+          zoomChip.textContent = `z${map.getZoom()}`;
+          updateDebugTile();
+        });
+        map.on("mousemove", (e) => {
+          cursorText.textContent = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+        });
+        map.on("moveend", updateDebugTile);
+        map.on("move", syncClip);
+        map.on("zoom", syncClip);
 
-      const modeRgb = document.getElementById("modeRgb");
-      const modeNdvi = document.getElementById("modeNdvi");
-      const modeBands = document.getElementById("modeBands");
-      const centerBtn = document.getElementById("centerBtn");
+        const onTileError = () => {
+          statusText.textContent = "Tiles missing outside bounds";
+        };
+        lrLayer.on("tileerror", onTileError);
+        srLayer.on("tileerror", onTileError);
 
-      modeRgb.addEventListener("click", () => {
-        showNotice("RGB mode");
-      });
-      modeNdvi.addEventListener("click", () => {
-        showNotice("NDVI tiles not generated yet");
-      });
-      modeBands.addEventListener("click", () => {
-        showNotice("Band combo tiles not generated yet");
-      });
+        modeRgb.addEventListener("click", () => showNotice("RGB mode"));
+        modeNdvi.addEventListener("click", () => showNotice("NDVI tiles not generated yet"));
+        modeBands.addEventListener("click", () => showNotice("Band combo tiles not generated yet"));
+        sbsRange.addEventListener("input", syncClip);
+        centerBtn.addEventListener("click", () => {
+          map.fitBounds(L.latLngBounds(activeLoc.bounds));
+          updateDebugTile();
+          syncClip();
+        });
 
-      const syncClip = () => {
-        const srEl = srLayer.getContainer();
-        const size = map.getSize();
-        const x = (sbsRange.value / 100) * size.x;
-        if (srEl) {
-          srEl.style.clip = `rect(0px, ${size.x}px, ${size.y}px, ${x}px)`;
-        }
-        sbs.style.left = `${x}px`;
-        sbs.style.top = `${size.y / 2}px`;
-      };
-
-      sbsRange.addEventListener("input", syncClip);
-      map.on("move", syncClip);
-      map.on("zoom", syncClip);
-
-      centerBtn.addEventListener("click", () => {
+        applyLocation(activeLoc, false);
         map.fitBounds(L.latLngBounds(activeLoc.bounds));
+        zoomChip.textContent = `z${map.getZoom()}`;
         updateDebugTile();
         syncClip();
-      });
+      };
 
-      // Force view inside tile bounds on initial load.
-      map.fitBounds(L.latLngBounds(activeLoc.bounds));
-      updateDebugTile();
-      syncClip();
+      init();
     </script>
   </body>
 </html>

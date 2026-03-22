@@ -43,6 +43,27 @@ def _save_gray(path, x):
     plt.imsave(path, x, cmap="gray")
 
 
+def _stretch(img, mode: str, p_low: float, p_high: float):
+    if mode == "none":
+        return np.clip(img, 0, 1)
+    if img.ndim == 3 and img.shape[2] == 3:
+        out = np.zeros_like(img, dtype=np.float32)
+        for c in range(3):
+            ch = img[..., c]
+            lo = np.percentile(ch, p_low)
+            hi = np.percentile(ch, p_high)
+            if hi <= lo + 1e-6:
+                out[..., c] = np.clip(ch, 0, 1)
+            else:
+                out[..., c] = np.clip((ch - lo) / (hi - lo), 0, 1)
+        return out
+    lo = np.percentile(img, p_low)
+    hi = np.percentile(img, p_high)
+    if hi <= lo + 1e-6:
+        return np.clip(img, 0, 1)
+    return np.clip((img - lo) / (hi - lo), 0, 1)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--taco_id", default="tacofoundation:sen2naipv2-crosssensor")
@@ -51,8 +72,17 @@ def main():
     parser.add_argument("--hr_crop", type=int, default=512)
     parser.add_argument("--scale", type=int, default=4)
     parser.add_argument("--normalize_lr", type=float, default=3000.0)
-    parser.add_argument("--normalize_hr", type=float, default=255.0)
+    parser.add_argument("--normalize_hr", type=float, default=10000.0)
     parser.add_argument("--seed", type=int, default=123)
+    parser.add_argument("--vis_stretch", choices=["none", "percentile"], default="percentile")
+    parser.add_argument("--p_low", type=float, default=2.0)
+    parser.add_argument("--p_high", type=float, default=98.0)
+    parser.add_argument(
+        "--only_lr",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Save LR raw/up (and HR) without running diffusion/adapter.",
+    )
     parser.add_argument("--steps", type=int, default=10)
     parser.add_argument(
         "--opensr_cfg_url",
@@ -87,8 +117,46 @@ def main():
         idx = random.randint(0, len(ds) - 1)
 
     lr, hr = ds[idx]
+    lr_raw = lr.clone()
     lr = lr.unsqueeze(0).to(device)
     hr = hr.unsqueeze(0).to(device)
+
+    if args.only_lr:
+        lr_raw_np = lr_raw.cpu().numpy()
+        hr_np = hr.squeeze(0).cpu().numpy()
+        lr_up_np = F.interpolate(lr, size=hr.shape[-2:], mode="bicubic", align_corners=False).squeeze(0).cpu().numpy()
+
+        def ndvi(img):
+            red = img[0]
+            nir = img[3]
+            return (nir - red) / (nir + red + 1e-6)
+
+        mode = args.vis_stretch
+        mode = "none" if mode == "none" else "percentile"
+
+        prefix = os.path.join(args.out_dir, f"sample_{idx}")
+        _save_rgb(
+            prefix + "_lr_raw_rgb.png",
+            _stretch(lr_raw_np[:3].transpose(1, 2, 0), mode, args.p_low, args.p_high),
+        )
+        _save_rgb(
+            prefix + "_lr_up_rgb.png",
+            _stretch(lr_up_np[:3].transpose(1, 2, 0), mode, args.p_low, args.p_high),
+        )
+        _save_rgb(
+            prefix + "_hr_rgb.png",
+            _stretch(hr_np[:3].transpose(1, 2, 0), mode, args.p_low, args.p_high),
+        )
+
+        _save_gray(prefix + "_lr_raw_nir.png", _stretch(lr_raw_np[3], mode, args.p_low, args.p_high))
+        _save_gray(prefix + "_lr_up_nir.png", _stretch(lr_up_np[3], mode, args.p_low, args.p_high))
+        _save_gray(prefix + "_hr_nir.png", _stretch(hr_np[3], mode, args.p_low, args.p_high))
+
+        _save_gray(prefix + "_lr_raw_ndvi.png", (ndvi(lr_raw_np) + 1.0) * 0.5)
+        _save_gray(prefix + "_lr_up_ndvi.png", (ndvi(lr_up_np) + 1.0) * 0.5)
+        _save_gray(prefix + "_hr_ndvi.png", (ndvi(hr_np) + 1.0) * 0.5)
+        print(f"Saved LR/HR visuals to {args.out_dir} (sample {idx}, only_lr mode).")
+        return
 
     cfg = _load_opensr_cfg(args.opensr_cfg_url)
     srdiff = opensr_model.SRLatentDiffusion(cfg, device=device)
@@ -113,12 +181,14 @@ def main():
         else:
             sr_adapt = None
 
+    lr_raw = lr_raw.cpu().numpy()
     lr_up = lr_up.squeeze(0).cpu().numpy()
     hr = hr.squeeze(0).cpu().numpy()
     sr_base = sr_base.squeeze(0).cpu().numpy()
     sr_adapt_np = sr_adapt.squeeze(0).cpu().numpy() if sr_adapt is not None else None
 
     # RGB order: R,G,B = 0,1,2
+    lr_raw_rgb = lr_raw[:3].transpose(1, 2, 0)
     lr_rgb = lr_up[:3].transpose(1, 2, 0)
     hr_rgb = hr[:3].transpose(1, 2, 0)
     sr_rgb = sr_base[:3].transpose(1, 2, 0)
@@ -126,6 +196,7 @@ def main():
         ad_rgb = sr_adapt_np[:3].transpose(1, 2, 0)
 
     # NIR + NDVI
+    nir_lr_raw = lr_raw[3]
     nir_lr = lr_up[3]
     nir_hr = hr[3]
     nir_sr = sr_base[3]
@@ -137,25 +208,32 @@ def main():
         nir = img[3]
         return (nir - red) / (nir + red + 1e-6)
 
+    ndvi_lr_raw = (ndvi(lr_raw) + 1.0) * 0.5
     ndvi_lr = (ndvi(lr_up) + 1.0) * 0.5
     ndvi_hr = (ndvi(hr) + 1.0) * 0.5
     ndvi_sr = (ndvi(sr_base) + 1.0) * 0.5
     if sr_adapt_np is not None:
         ndvi_ad = (ndvi(sr_adapt_np) + 1.0) * 0.5
 
+    mode = args.vis_stretch
+    mode = "none" if mode == "none" else "percentile"
+
     prefix = os.path.join(args.out_dir, f"sample_{idx}")
-    _save_rgb(prefix + "_lr_up_rgb.png", lr_rgb)
-    _save_rgb(prefix + "_sr_base_rgb.png", sr_rgb)
-    _save_rgb(prefix + "_hr_rgb.png", hr_rgb)
+    _save_rgb(prefix + "_lr_raw_rgb.png", _stretch(lr_raw_rgb, mode, args.p_low, args.p_high))
+    _save_rgb(prefix + "_lr_up_rgb.png", _stretch(lr_rgb, mode, args.p_low, args.p_high))
+    _save_rgb(prefix + "_sr_base_rgb.png", _stretch(sr_rgb, mode, args.p_low, args.p_high))
+    _save_rgb(prefix + "_hr_rgb.png", _stretch(hr_rgb, mode, args.p_low, args.p_high))
     if sr_adapt_np is not None:
-        _save_rgb(prefix + "_adapter_rgb.png", ad_rgb)
+        _save_rgb(prefix + "_adapter_rgb.png", _stretch(ad_rgb, mode, args.p_low, args.p_high))
 
-    _save_gray(prefix + "_lr_up_nir.png", nir_lr)
-    _save_gray(prefix + "_sr_base_nir.png", nir_sr)
-    _save_gray(prefix + "_hr_nir.png", nir_hr)
+    _save_gray(prefix + "_lr_raw_nir.png", _stretch(nir_lr_raw, mode, args.p_low, args.p_high))
+    _save_gray(prefix + "_lr_up_nir.png", _stretch(nir_lr, mode, args.p_low, args.p_high))
+    _save_gray(prefix + "_sr_base_nir.png", _stretch(nir_sr, mode, args.p_low, args.p_high))
+    _save_gray(prefix + "_hr_nir.png", _stretch(nir_hr, mode, args.p_low, args.p_high))
     if sr_adapt_np is not None:
-        _save_gray(prefix + "_adapter_nir.png", nir_ad)
+        _save_gray(prefix + "_adapter_nir.png", _stretch(nir_ad, mode, args.p_low, args.p_high))
 
+    _save_gray(prefix + "_lr_raw_ndvi.png", ndvi_lr_raw)
     _save_gray(prefix + "_lr_up_ndvi.png", ndvi_lr)
     _save_gray(prefix + "_sr_base_ndvi.png", ndvi_sr)
     _save_gray(prefix + "_hr_ndvi.png", ndvi_hr)

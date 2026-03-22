@@ -1,0 +1,64 @@
+data:
+  type: worldstrat_manifest
+  manifest_path: data/worldstrat_manifest.csv
+  root_dir: null
+  use_manifest_split: true
+  train_split: train
+  val_split: val
+  split: null
+  hr_crop: 256              # Use manifest built from _ps.tiff; HR is resampled to a fixed x4 target
+  scale: 4
+  max_items: null
+  normalize_lr: 1.0         # WorldStrat LR is already float32 reflectance [0,~0.5]
+  normalize_hr: 10000.0     # WorldStrat HR pansharpened product is uint16 reflectance-like
+  lr_band_order: [3, 2, 1, 7]   # B04(R), B03(G), B02(B), B08(NIR) from 12-band L2A
+  hr_band_order: [0, 1, 2, 3]   # R, G, B, NIR from pansharpened HR product
+  seed: 123
+  deterministic: true
+  random_flip: true
+  random_rotate: true
+  val_ratio: 0.1
+  num_workers: 4
+  pin_memory: true
+
+cache:
+  sr_cache: cache/worldstrat_srbase_steps20
+
+model:
+  type: adapter_v2
+  in_ch: 8
+  mid: 128
+  out_ch: 4
+  num_blocks: 6
+  se_reduction: 8
+  spectral_mid: 32
+  residual_scale: 0.1
+
+train:
+  out_dir: runs/adapter_v2_worldstrat
+  epochs: 30
+  batch_size: 4
+  lr: 2.0e-4
+  weight_decay: 1.0e-4
+  grad_clip: 1.0
+  amp: true
+  log_every: 50
+  seed: 123
+  deterministic: false
+  device: cuda
+  resume: null
+  scheduler:
+    type: cosine
+    warmup_steps: 500
+    eta_min_ratio: 0.01
+  loss:
+    l1: 1.0
+    sam: 0.1
+    ergas: 0.05
+    fft: 0.05
+    gradient: 0.1
+    band_corr: 0.05
+  early_stop:
+    enable: true
+    patience: 5
+    min_delta: 0.0001
